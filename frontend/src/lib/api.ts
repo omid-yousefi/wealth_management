@@ -1,9 +1,40 @@
-/** Typed API client — talks to FastAPI via Next.js rewrites (/api → :8000). */
+/** Typed API client — talks to FastAPI via Next.js rewrites (/api → :8000).
+ *  Attaches the JWT bearer token from localStorage when present. */
 
 const BASE = "/api";
+const TOKEN_KEY = "wealth_token";
+const USER_KEY = "wealth_user";
+
+export const tokenStore = {
+  get: () => (typeof window !== "undefined" ? localStorage.getItem(TOKEN_KEY) : null),
+  set: (t: string, u: unknown) => {
+    localStorage.setItem(TOKEN_KEY, t);
+    localStorage.setItem(USER_KEY, JSON.stringify(u));
+  },
+  clear: () => {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(USER_KEY);
+  },
+  user: (): { email: string; name: string; risk_profile: string } | null => {
+    try {
+      return JSON.parse(localStorage.getItem(USER_KEY) || "null");
+    } catch {
+      return null;
+    }
+  },
+};
+
+function headers(): Record<string, string> {
+  const t = tokenStore.get();
+  return t ? { Authorization: `Bearer ${t}` } : {};
+}
 
 async function get<T>(path: string): Promise<T> {
-  const r = await fetch(`${BASE}${path}`, { cache: "no-store" });
+  const r = await fetch(`${BASE}${path}`, { cache: "no-store", headers: headers() });
+  if (r.status === 401 && typeof window !== "undefined" && !path.startsWith("/auth")) {
+    tokenStore.clear();
+    window.location.href = "/login";
+  }
   if (!r.ok) throw new Error(`API ${r.status}: ${path}`);
   return r.json();
 }
@@ -11,10 +42,13 @@ async function get<T>(path: string): Promise<T> {
 async function post<T>(path: string, body: unknown): Promise<T> {
   const r = await fetch(`${BASE}${path}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...headers() },
     body: JSON.stringify(body),
   });
-  if (!r.ok) throw new Error(`API ${r.status}: ${path}`);
+  if (!r.ok) {
+    const err = await r.json().catch(() => ({}));
+    throw new Error(err.detail || `API ${r.status}: ${path}`);
+  }
   return r.json();
 }
 
@@ -79,7 +113,7 @@ export interface Risk {
 }
 
 export interface Goal {
-  id: string;
+  id: number;
   name: string;
   target: number;
   saved: number;
@@ -116,19 +150,45 @@ export interface Analysis {
   disclaimer: string;
 }
 
+export interface Transaction {
+  id: number;
+  symbol: string | null;
+  type: string;
+  units: number;
+  price: number;
+  amount: number;
+  created_at: string | null;
+}
+
 // ---------------------------------------------------------------- calls
 
 export const api = {
+  // auth
+  login: (email: string, password: string) =>
+    post<{ access_token: string; user: unknown }>("/auth/login", { email, password }),
+  register: (email: string, password: string, name: string) =>
+    post<{ access_token: string; user: unknown }>("/auth/register", { email, password, name }),
+  me: () => get<{ email: string; name: string; risk_profile: string }>("/auth/me"),
+
+  // portfolio
   portfolio: () => get<Portfolio>("/portfolio"),
   portfolioHistory: (days = 365) =>
     get<{ dates: string[]; values: number[] }>(`/portfolio/history?days=${days}`),
-  portfolioSummary: () => get<Record<string, unknown>>("/portfolio/summary"),
+  trade: (symbol: string, units: number) =>
+    post<{ message: string; tx_type: string; amount: number }>("/portfolio/trade", { symbol, units }),
+  cashOperation: (amount: number, operation: "deposit" | "withdraw") =>
+    post<{ message: string; cash: number }>("/portfolio/cash", { amount, operation }),
+  transactions: () => get<{ transactions: Transaction[] }>("/portfolio/transactions"),
+
+  // market
   etfs: (category = "همه") =>
     get<{ categories: string[]; items: EtfCard[]; count: number }>(
       `/market/etfs?category=${encodeURIComponent(category)}`
     ),
   etfHistory: (symbol: string, days = 365) =>
     get<{ dates: string[]; prices: number[] }>(`/market/etfs/${symbol}/history?days=${days}`),
+
+  // analytics
   risk: () => get<Risk>("/analytics/risk"),
   correlation: () =>
     get<{ symbols: string[]; names: string[]; matrix: number[][] }>("/analytics/correlation"),
@@ -147,10 +207,20 @@ export const api = {
       "/analytics/stress-test"
     ),
   factors: () => get<{ factors: { factor: string; exposure_pct: number }[] }>("/analytics/factors"),
+
+  // goals
   goals: () => get<{ goals: Goal[] }>("/goals"),
   createGoal: (g: Record<string, unknown>) => post<Goal>("/goals", g),
+  deleteGoal: (id: number) =>
+    fetch(`${BASE}/goals/${id}`, { method: "DELETE", headers: headers() }).then((r) => {
+      if (!r.ok) throw new Error("حذف هدف ناموفق بود");
+      return r.json();
+    }),
+
+  // ai
   chat: (messages: { role: string; content: string }[]) =>
     post<{ answer: string; mode: string; intent: string }>("/ai/chat", { messages }),
+  chatHistory: () => get<{ messages: { role: string; content: string }[] }>("/ai/history"),
   analyze: (symbol: string) => get<Analysis>(`/ai/analyze/${symbol}`),
   aiStatus: () => get<{ llm_enabled: boolean; mode: string }>("/ai/status"),
 };

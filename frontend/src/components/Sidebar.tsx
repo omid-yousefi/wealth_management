@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { tokenStore } from "@/lib/api";
 
 const NAV = [
   { href: "/", label: "داشبورد", icon: "◈" },
@@ -14,6 +16,13 @@ const NAV = [
 
 export default function Sidebar() {
   const path = usePathname();
+  const router = useRouter();
+  const [user, setUser] = useState<{ email: string; name: string } | null>(null);
+  useEffect(() => setUser(tokenStore.user()), []);
+  const logout = () => {
+    tokenStore.clear();
+    router.replace("/login");
+  };
   return (
     <aside className="fixed inset-y-0 right-0 z-40 flex w-60 flex-col border-l border-ink-700/60 bg-ink-900/90 backdrop-blur">
       <div className="flex items-center gap-3 px-5 py-6">
@@ -50,6 +59,12 @@ export default function Sidebar() {
       <div className="m-3 rounded-2xl bg-ink-800 p-4 text-xs leading-6 text-slate-400">
         <div className="mb-1 font-bold text-slate-200">دستیار ثروت شما</div>
         تحلیل ریسک به سبک Aladdin، سرمایه‌گذاری خودکار به سبک Betterment و تحلیل چندعاملی به سبک Trading Agents.
+      </div>
+      <div className="border-t border-ink-700 px-4 py-4">
+        <div className="mb-3 truncate text-xs text-slate-400" dir="ltr">{user?.name || user?.email || "حساب کاربری"}</div>
+        <button onClick={logout} className="w-full rounded-xl px-3 py-2 text-right text-xs text-slate-400 transition hover:bg-accent-red/10 hover:text-accent-red">
+          خروج از حساب
+        </button>
       </div>
     </aside>
   );

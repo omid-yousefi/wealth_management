@@ -13,29 +13,46 @@
 
 ```
 wealth_management/
-├── backend/            # FastAPI
+├── backend/            # FastAPI + SQLAlchemy + Alembic
 │   └── app/
-│       ├── data.py         # کاتالوگ صندوق‌ها + شبیه‌سازی قیمت + پورتفولیو
+│       ├── data.py         # کاتالوگ ETFها + شبیه‌سازی سری قیمت
+│       ├── services.py     # ارزش‌گذاری و سرویس پورتفولیو کاربرمحور
 │       ├── analytics.py    # موتور ریسک (Aladdin-style)
 │       ├── ai.py           # دستیار فارسی + تحلیل چندعاملی (Trading-Agents-style)
-│       └── routers/        # market / portfolio / analytics / goals / ai
+│       └── routers/        # auth / market / portfolio / analytics / goals / ai
 ├── frontend/           # Next.js 15 + TypeScript + Tailwind + Recharts
-│   └── src/app/            # داشبورد، پورتفو، صندوق‌ها، ریسک، اهداف، دستیار
+│   └── src/app/            # داشبورد، پورتفو، صندوق‌ها، ریسک، اهداف، دستیار، ورود
+├── docker-compose.yml  # PostgreSQL + API + Next.js
 └── font/               # فونت مدام (ModamFaNum با اعداد فارسی)
 ```
 
 ## اجرا
 
-```bash
-# بک‌اند
-cd backend && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
+### راه‌اندازی پیشنهادی (Docker)
 
-# فرانت‌اند
+```bash
+docker compose up --build
+```
+
+سرویس‌ها روی `http://localhost:3000` (وب)، `http://localhost:8000/docs` (API) و PostgreSQL پورت 5432 در دسترس‌اند. دیتابیس، migrationها و داده دمو هنگام بالا آمدن سرویس API آماده می‌شوند.
+
+**حساب نمایشی:** `demo@wealth.ir` / `demo1234`
+
+### اجرای محلی بدون Docker (SQLite)
+
+```bash
+cd backend
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+DATABASE_URL=sqlite:///./dev.db .venv/bin/alembic upgrade head
+DATABASE_URL=sqlite:///./dev.db .venv/bin/python -m app.seed
+DATABASE_URL=sqlite:///./dev.db .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
+
+# ترمینال دوم
 cd frontend && npm install && npm run dev   # http://localhost:3000
 ```
 
-فرانت‌اند درخواست‌های `/api/*` را به بک‌اند پروکسی می‌کند.
+برای اجرای PostgreSQL محلی، `DATABASE_URL` و `JWT_SECRET` را طبق `backend/.env.example` تنظیم کنید. فرانت‌اند درخواست‌های `/api/*` را از طریق Next.js به API پروکسی می‌کند؛ مقدار `API_URL` مقصد پروکسی را در Docker یا محیط‌های دیگر تعیین می‌کند (پیش‌فرض محلی: `http://localhost:8000`). ثبت‌نام/ورود JWT است و داده‌های پرتفوی، اهداف، معاملات و گفتگو برای هر کاربر جدا ذخیره می‌شود.
 
 ## حالت LLM (اختیاری)
 

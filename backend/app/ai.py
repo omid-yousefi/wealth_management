@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import os
 import re
+from datetime import date
 
 import numpy as np
+from sqlalchemy.orm import Session
 
-from . import analytics, data
+from . import analytics, data, services
+from .models import Goal, User
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -53,14 +56,16 @@ def _llm_chat(messages: list[dict], system: str) -> str | None:
         return None
 
 
-def _portfolio_context() -> str:
-    total = data.portfolio_value()
-    cost = data.portfolio_cost()
-    lines = [f"ارزش کل پورتفو: {_fmt(total)} تومان (سود/زیان کل: {_pct((total/cost-1)*100)})"]
-    for h in sorted(data.PORTFOLIO, key=lambda x: -x.value):
-        lines.append(f"- {h.etf.name}: {_fmt(h.value)} تومان ({h.value/total*100:.1f}٪)، سود {_pct(h.pnl_pct*100)}")
-    risk = analytics.portfolio_risk()
+def _portfolio_context(holdings, cash, goals: list[Goal]) -> str:
+    total = services.portfolio_value(holdings, cash)
+    cost = services.portfolio_cost(holdings, cash)
+    lines = [f"ارزش کل پورتفو: {_fmt(total)} تومان (سود/زیان کل: {_pct((total/cost-1)*100 if cost else 0)})"]
+    for h in sorted(holdings, key=lambda x: -x.value):
+        lines.append(f"- {h.name}: {_fmt(h.value)} تومان ({h.value/total*100 if total else 0:.1f}٪)، سود {_pct(h.pnl_pct*100)}")
+    risk = analytics.portfolio_risk(holdings, cash)
     lines.append(f"نوسان‌پذیری سالانه: {risk['annual_volatility']}٪، شارپ: {risk['sharpe_ratio']}، حداکثر افت: {risk['max_drawdown_pct']}٪")
+    for g in goals:
+        lines.append(f"هدف «{g.name}»: {_fmt(g.saved)} از {_fmt(g.target)} تومان")
     return "\n".join(lines)
 
 
@@ -90,11 +95,11 @@ def _detect_intent(text: str) -> str:
     return "general"
 
 
-def _rule_answer(intent: str, text: str) -> str:
-    total = data.portfolio_value()
-    cost = data.portfolio_cost()
-    pnl_pct = (total / cost - 1) * 100
-    risk = analytics.portfolio_risk()
+def _rule_answer(intent: str, holdings, cash, goals: list[Goal]) -> str:
+    total = services.portfolio_value(holdings, cash)
+    cost = services.portfolio_cost(holdings, cash)
+    pnl_pct = (total / cost - 1) * 100 if cost else 0.0
+    risk = analytics.portfolio_risk(holdings, cash)
 
     if intent == "greeting":
         return (f"سلام! 👋 من دستیار هوشمند ثروت شما هستم. پورتفوی شما الان "
@@ -112,7 +117,7 @@ def _rule_answer(intent: str, text: str) -> str:
                 "برای کاهش ریسک، افزایش سهم صندوق‌های درآمد ثابت پیشنهاد می‌شود.")
 
     if intent == "rebalance":
-        rb = analytics.rebalance("متعادل")
+        rb = analytics.rebalance(holdings, cash, "متعادل")
         lines = [f"🎯 وضعیت ری‌بالانس (پروفایل متعادل) — انحراف فعلی: {rb['drift_pct']}٪"]
         for t in rb["trades"]:
             lines.append(f"• {t['action']} {t['category']}: {_fmt(t['amount_toman'])} تومان ({t['from_pct']}٪ → {t['to_pct']}٪)")
@@ -120,9 +125,11 @@ def _rule_answer(intent: str, text: str) -> str:
         return "\n".join(lines)
 
     if intent == "goals":
+        if not goals:
+            return "🎯 هنوز هدفی تعریف نکرده‌اید. از صفحه «اهداف مالی» می‌توانید هدف جدید بسازید."
         lines = ["🎯 اهداف مالی شما:"]
-        for g in data.GOALS:
-            p = data.goal_progress(g)
+        for g in goals:
+            p = goal_progress(g)
             status = "✅ در مسیر درست" if p["on_track"] else "⚠️ نیاز به افزایش واریز ماهانه"
             lines.append(f"• {g.name}: {p['progress_pct']}٪ ({_fmt(g.saved)} از {_fmt(g.target)} تومان) — {status}")
         return "\n".join(lines)
@@ -136,12 +143,12 @@ def _rule_answer(intent: str, text: str) -> str:
                 "بهترین عملکرد اخیر متعلق به صندوق طلاست؛ درآمد ثابت‌ها نقش لنگر پایدار را بازی می‌کنند.")
 
     if intent == "gold":
-        g = data.ETF_BY_SYMBOL["GOLD"]
         r1y = data.period_return("GOLD", 252) * 100
+        share = next((h.value / total * 100 for h in holdings if h.symbol == "GOLD"), 0) if total else 0
         return (f"🥇 صندوق طلای کهربا:\n"
                 f"• قیمت فعلی: {_fmt(data.current_price('GOLD'))} تومان\n"
                 f"• بازده یک‌ساله: {_pct(r1y)}\n"
-                f"• سهم شما از پورتفو: {next((h.value/total*100 for h in data.PORTFOLIO if h.symbol=='GOLD'), 0):.1f}٪\n"
+                f"• سهم شما از پورتفو: {share:.1f}٪\n"
                 "طلا پوشش ریسک تورم است؛ سهم ۵ تا ۱۵ درصدی در پورتفو متعادل توصیه می‌شود.")
 
     if intent == "etfs":
@@ -152,7 +159,7 @@ def _rule_answer(intent: str, text: str) -> str:
         return "\n".join(lines)
 
     if intent == "advice":
-        rb = analytics.rebalance("متعادل")
+        rb = analytics.rebalance(holdings, cash, "متعادل")
         top = rb["trades"][0] if rb["trades"] else None
         advice = "پورتفوی شما نزدیک به تخصیص هدف است؛ فقط ری‌بالانس دوره‌ای کافی است."
         if top:
@@ -164,12 +171,12 @@ def _rule_answer(intent: str, text: str) -> str:
 
     if intent == "stress":
         lines = ["🌪️ نتایج استرس‌تست پورتفو:"]
-        for s in analytics.stress_test():
+        for s in analytics.stress_test(holdings, cash):
             lines.append(f"• {s['name']}: اثر تخمینی {_pct(s['estimated_impact_pct'])} ({_fmt(s['estimated_value_change'])} تومان)")
         return "\n".join(lines)
 
     if intent == "cash":
-        return (f"💵 نقد آزاد شما: {_fmt(data.CASH_TOMAN)} تومان ({data.CASH_TOMAN/total*100:.1f}٪ پورتفو). "
+        return (f"💵 نقد آزاد شما: {_fmt(cash)} تومان ({cash/total*100 if total else 0:.1f}٪ پورتفو). "
                 "پیشنهاد می‌کنم آن را بین صندوق درآمد ثابت (برای امنیت) و صندوق سهامی (برای رشد) تقسیم کنید.")
 
     return ("می‌توانم در این موارد کمک کنم:\n"
@@ -181,16 +188,47 @@ def _rule_answer(intent: str, text: str) -> str:
             "• «پیشنهاد سرمایه‌گذاری بده»")
 
 
-def chat(messages: list[dict]) -> dict:
+def chat(db: Session, user: User, messages: list[dict]) -> dict:
+    holdings = services.get_holdings(db, user)
+    goals = db.query(Goal).filter(Goal.user_id == user.id).all()
     last = messages[-1]["content"] if messages else ""
     system = ("شما یک دستیار حرفه‌ای مدیریت ثروت به زبان فارسی هستید. "
               "به‌صورت شفاف، کاربردی و با اعداد دقیق پاسخ دهید. "
-              "این پاسخ توصیه سرمایه‌گذاری قطعی نیست.\n\n" + _portfolio_context())
+              "این پاسخ توصیه سرمایه‌گذاری قطعی نیست.\n\n"
+              + _portfolio_context(holdings, user.cash_toman, goals))
     llm = _llm_chat(messages, system)
     if llm:
         return {"answer": llm, "mode": "llm", "intent": "llm"}
     intent = _detect_intent(last)
-    return {"answer": _rule_answer(intent, last), "mode": "rule-engine", "intent": intent}
+    return {"answer": _rule_answer(intent, holdings, user.cash_toman, goals), "mode": "rule-engine", "intent": intent}
+
+
+# ---------------------------------------------------------------------------
+# Goals helper (shared with router)
+# ---------------------------------------------------------------------------
+
+
+def goal_progress(g: Goal) -> dict:
+    months_left = max(1, (g.deadline - date.today()).days // 30)
+    needed = max(0.0, g.target - g.saved)
+    required_monthly = needed / months_left
+    projected = g.saved * (1.30 ** (months_left / 12)) + g.monthly * months_left * 1.15
+    return {
+        "id": g.id,
+        "name": g.name,
+        "target": g.target,
+        "saved": g.saved,
+        "progress_pct": round(min(100.0, g.saved / g.target * 100), 1) if g.target else 0,
+        "deadline": g.deadline.isoformat(),
+        "months_left": months_left,
+        "monthly": g.monthly,
+        "required_monthly": round(required_monthly),
+        "on_track": g.monthly >= required_monthly * 0.9,
+        "projected_at_deadline": round(projected),
+        "projected_pct": round(min(100.0, projected / g.target * 100), 1) if g.target else 0,
+        "risk_profile": g.risk_profile,
+        "color": g.color,
+    }
 
 
 # ---------------------------------------------------------------------------

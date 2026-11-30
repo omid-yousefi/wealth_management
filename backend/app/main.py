@@ -2,16 +2,17 @@
 
 Combines Aladdin-style risk analytics, Betterment-style goal planning and
 Trading-Agents-style multi-agent AI research for ETF portfolio management.
+Multi-user with JWT auth and PostgreSQL persistence.
 """
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .routers import ai, analytics, goals, market, portfolio
+from .routers import ai, analytics, auth, goals, market, portfolio
 
 app = FastAPI(
     title="ثروت‌نگار — Wealth Management API",
     description="پلتفرم مدیریت ثروت و دستیار هوش مصنوعی پورتفولیو (صندوق‌های بورسی)",
-    version="1.0.0",
+    version="2.0.0",
 )
 
 app.add_middleware(
@@ -22,6 +23,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(auth.router)
 app.include_router(market.router)
 app.include_router(portfolio.router)
 app.include_router(analytics.router)
@@ -31,7 +33,7 @@ app.include_router(ai.router)
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "service": "wealth-management-api", "version": "1.0.0"}
+    return {"status": "ok", "service": "wealth-management-api", "version": "2.0.0"}
 
 
 @app.get("/")

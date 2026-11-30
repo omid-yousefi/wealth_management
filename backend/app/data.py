@@ -1,13 +1,15 @@
-"""Data layer: ETF catalog + deterministic market simulation + demo portfolio.
+"""Market data layer: ETF catalog + deterministic price simulation.
 
-In production this module is replaced by a market-data provider
-(e.g. TSETMC / Rahavard365 / Firouzeh API) and a real holdings store.
-The simulation is seeded so every restart produces the same series.
+The ETF catalog is seeded into the database (see seed.py). Prices are
+simulated with a seeded geometric Brownian motion so every restart produces
+the same series; in production this module is replaced by a real market-data
+provider (TSETMC / Rahavard365) and the PriceBar cache table.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date, timedelta
+import zlib
 
 import numpy as np
 
@@ -63,7 +65,6 @@ ETFS: list[ETF] = [
 ]
 
 ETF_BY_SYMBOL = {e.symbol: e for e in ETFS}
-
 CATEGORIES = ["همه", "سهامی", "درآمد ثابت", "مختلط", "طلا"]
 
 # ---------------------------------------------------------------------------
@@ -75,15 +76,13 @@ TODAY = date(2026, 11, 30)
 
 
 def _simulate(etf: ETF) -> np.ndarray:
-    rng = np.random.default_rng(abs(hash(etf.symbol)) % (2**32))
+    rng = np.random.default_rng(zlib.crc32(etf.symbol.encode("utf-8")) & 0xFFFFFFFF)
     dt = 1 / 252
     shocks = rng.normal(0, 1, HISTORY_DAYS)
-    # mild mean-reversion + occasional jumps for realism
     jumps = (rng.random(HISTORY_DAYS) < 0.004) * rng.normal(0, 0.06, HISTORY_DAYS)
     log_ret = (etf.annual_drift - 0.5 * etf.annual_vol**2) * dt \
         + etf.annual_vol * np.sqrt(dt) * shocks + jumps
-    prices = etf.base_price * np.exp(np.cumsum(log_ret))
-    return prices
+    return etf.base_price * np.exp(np.cumsum(log_ret))
 
 
 _PRICES: dict[str, np.ndarray] = {e.symbol: _simulate(e) for e in ETFS}
@@ -109,125 +108,10 @@ def period_return(symbol: str, days: int) -> float:
     return float(p[-1] / p[-1 - days] - 1)
 
 
-# ---------------------------------------------------------------------------
-# Demo portfolio (the user's holdings)
-# ---------------------------------------------------------------------------
-
-
-@dataclass
-class Holding:
-    symbol: str
-    units: float
-    avg_cost: float  # Toman per unit
-
-    @property
-    def etf(self) -> ETF:
-        return ETF_BY_SYMBOL[self.symbol]
-
-    @property
-    def price(self) -> float:
-        return current_price(self.symbol)
-
-    @property
-    def value(self) -> float:
-        return self.units * self.price
-
-    @property
-    def cost(self) -> float:
-        return self.units * self.avg_cost
-
-    @property
-    def pnl(self) -> float:
-        return self.value - self.cost
-
-    @property
-    def pnl_pct(self) -> float:
-        return self.pnl / self.cost if self.cost else 0.0
-
-
-PORTFOLIO: list[Holding] = [
-    Holding("AGAH", 1200, 14800),
-    Holding("FIROZEH", 850, 21300),
-    Holding("LOTUS", 640, 13950),
-    Holding("YAGHOOT", 2100, 10120),
-    Holding("KARA", 1500, 10980),
-    Holding("NILOUFAR", 900, 12100),
-    Holding("GOLD", 320, 58900),
-    Holding("DARA1", 450, 24100),
-]
-
-CASH_TOMAN = 18_500_000  # free cash
-
-
-def portfolio_value() -> float:
-    return sum(h.value for h in PORTFOLIO) + CASH_TOMAN
-
-
-def portfolio_cost() -> float:
-    return sum(h.cost for h in PORTFOLIO) + CASH_TOMAN
-
-
-def portfolio_series(days: int = 365) -> tuple[list[str], list[float]]:
-    """Daily portfolio value history (holdings valued at simulated prices)."""
-    n = min(days, HISTORY_DAYS)
-    total = np.full(n, CASH_TOMAN, dtype=float)
-    for h in PORTFOLIO:
-        total += h.units * _PRICES[h.symbol][-n:]
-    labels = [d.isoformat() for d in DATES[-n:]]
-    return labels, [round(float(v), 0) for v in total]
-
-
-def portfolio_daily_returns(days: int = 365) -> np.ndarray:
-    _, vals = portfolio_series(days + 1)
-    v = np.array(vals)
-    return np.diff(v) / v[:-1]
-
-
-# ---------------------------------------------------------------------------
-# Goals (Betterment-style goal-based planning)
-# ---------------------------------------------------------------------------
-
-
-@dataclass
-class Goal:
-    id: str
-    name: str
-    target: float        # Toman
-    saved: float         # Toman allocated so far
-    deadline: str        # ISO date
-    monthly: float       # planned monthly contribution
-    risk_profile: str    # محافظه‌کار | متعادل | تهاجمی
-    color: str = "#10b981"
-
-
-GOALS: list[Goal] = [
-    Goal("g1", "خانه اول", 2_500_000_000, 412_000_000, "2029-06-01", 28_000_000, "متعادل", "#10b981"),
-    Goal("g2", "صندوق بازنشستگی", 5_000_000_000, 1_180_000_000, "2045-01-01", 35_000_000, "تهاجمی", "#6366f1"),
-    Goal("g3", "ماشین", 900_000_000, 265_000_000, "2027-09-01", 22_000_000, "محافظه‌کار", "#f59e0b"),
-    Goal("g4", "سفر و سبک زندگی", 350_000_000, 96_000_000, "2027-03-01", 12_000_000, "متعادل", "#ec4899"),
-]
-
-
-def goal_progress(g: Goal) -> dict:
-    dl = date.fromisoformat(g.deadline)
-    months_left = max(1, (dl - TODAY).days // 30)
-    needed = max(0.0, g.target - g.saved)
-    required_monthly = needed / months_left
-    # project with 30% annual return on the equity sleeve (conservative blend)
-    projected = g.saved * (1.30 ** (months_left / 12)) + g.monthly * months_left * 1.15
-    return {
-        "id": g.id,
-        "name": g.name,
-        "target": g.target,
-        "saved": g.saved,
-        "progress_pct": round(min(100.0, g.saved / g.target * 100), 1),
-        "deadline": g.deadline,
-        "months_left": months_left,
-        "monthly": g.monthly,
-        "required_monthly": round(required_monthly),
-        "on_track": g.monthly >= required_monthly * 0.9,
-        "projected_at_deadline": round(projected),
-        "projected_pct": round(min(100.0, projected / g.target * 100), 1),
-        "risk_profile": g.risk_profile,
-        "color": g.color,
-    }
+def all_price_bars() -> list[tuple[str, date, float]]:
+    """(symbol, date, price) rows for seeding the PriceBar cache."""
+    rows = []
+    for e in ETFS:
+        for d, p in zip(DATES, _PRICES[e.symbol]):
+            rows.append((e.symbol, d, float(p)))
+    return rows

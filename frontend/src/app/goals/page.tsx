@@ -11,7 +11,9 @@ export default function GoalsPage() {
   const [form, setForm] = useState({ name: "", target: "", saved: "", deadline: "", monthly: "", risk_profile: "متعادل" });
 
   const load = () => api.goals().then((d) => setGoals(d.goals)).catch(() => {});
-  useEffect(load, []);
+  useEffect(() => {
+    void load();
+  }, []);
 
   const submit = async () => {
     await api.createGoal({

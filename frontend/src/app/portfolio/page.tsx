@@ -4,13 +4,58 @@ import { useEffect, useState } from "react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import TopBar from "@/components/TopBar";
 import KpiCard from "@/components/KpiCard";
-import { api, Portfolio } from "@/lib/api";
+import { api, Portfolio, EtfCard } from "@/lib/api";
 import { faNum, pct, toman, tomanShort } from "@/lib/format";
 
 export default function PortfolioPage() {
   const [p, setP] = useState<Portfolio | null>(null);
   const [hist, setHist] = useState<{ dates: string[]; values: number[] }>({ dates: [], values: [] });
   const [range, setRange] = useState(365);
+  const [etfs, setEtfs] = useState<EtfCard[]>([]);
+  const [tradeOpen, setTradeOpen] = useState(false);
+  const [symbol, setSymbol] = useState("");
+  const [units, setUnits] = useState("1");
+  const [side, setSide] = useState<"buy" | "sell">("buy");
+  const [tradeError, setTradeError] = useState("");
+  const [tradeBusy, setTradeBusy] = useState(false);
+  const [cashOpen, setCashOpen] = useState(false);
+  const [cashAmount, setCashAmount] = useState("");
+  const [cashOperation, setCashOperation] = useState<"deposit" | "withdraw">("deposit");
+  const [cashError, setCashError] = useState("");
+
+  const refresh = () => api.portfolio().then(setP).catch(() => {});
+  const submitCashOperation = async () => {
+    setCashError("");
+    try {
+      await api.cashOperation(Number(cashAmount), cashOperation);
+      await refresh();
+      setCashOpen(false);
+      setCashAmount("");
+    } catch (e) {
+      setCashError(e instanceof Error ? e.message : "عملیات ناموفق بود");
+    }
+  };
+
+  const submitTrade = async () => {
+    setTradeError("");
+    setTradeBusy(true);
+    try {
+      await api.trade(symbol, Number(units) * (side === "buy" ? 1 : -1));
+      await refresh();
+      setTradeOpen(false);
+    } catch (e) {
+      setTradeError(e instanceof Error ? e.message : "ثبت معامله ناموفق بود");
+    } finally {
+      setTradeBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    api.etfs().then((r) => {
+      setEtfs(r.items);
+      if (r.items[0]) setSymbol(r.items[0].symbol);
+    }).catch(() => {});
+  }, []);
 
   useEffect(() => {
     api.portfolio().then(setP).catch(() => {});
@@ -34,6 +79,13 @@ export default function PortfolioPage() {
     <div>
       <TopBar title="پورتفولیو من" />
       <div className="space-y-6 p-8">
+        <div className="flex items-center justify-between">
+          <div className="text-sm text-slate-400">مدیریت دارایی‌ها و ثبت معاملات صندوق‌ها</div>
+          <div className="flex gap-2">
+            <button onClick={() => setCashOpen(true)} className="rounded-xl bg-ink-800 px-4 py-2.5 text-sm font-bold text-accent-gold ring-1 ring-ink-600 transition hover:bg-ink-700">مدیریت نقد</button>
+            <button onClick={() => setTradeOpen(true)} className="rounded-xl bg-accent-green px-4 py-2.5 text-sm font-bold text-ink-950 transition hover:brightness-110">＋ معامله جدید</button>
+          </div>
+        </div>
         <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
           <KpiCard title="ارزش کل" value={`${toman(p.total_value)} تومان`} trend={p.total_pnl_pct} icon="◈" />
           <KpiCard
@@ -133,6 +185,44 @@ export default function PortfolioPage() {
             </tbody>
           </table>
         </div>
+        {cashOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={() => setCashOpen(false)}>
+            <div className="glass w-full max-w-md space-y-4 rounded-3xl p-6" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center justify-between"><h3 className="text-lg font-black text-white">مدیریت موجودی نقد</h3><button onClick={() => setCashOpen(false)} className="text-slate-400">✕</button></div>
+              <div className="flex rounded-xl bg-ink-800 p-1">
+                {(["deposit", "withdraw"] as const).map((op) => <button key={op} onClick={() => setCashOperation(op)} className={`flex-1 rounded-lg py-2 text-sm font-bold ${cashOperation === op ? "bg-accent-green/20 text-accent-green" : "text-slate-400"}`}>{op === "deposit" ? "افزایش موجودی" : "برداشت"}</button>)}
+              </div>
+              <label className="block text-xs text-slate-400">مبلغ (تومان)<input type="number" min="1" value={cashAmount} onChange={(e) => setCashAmount(e.target.value)} className="mt-2 w-full rounded-xl bg-ink-800 px-3 py-3 text-sm text-white outline-none ring-1 ring-ink-600" /></label>
+              {cashError && <div className="rounded-xl bg-accent-red/10 p-3 text-sm text-accent-red">{cashError}</div>}
+              <button disabled={Number(cashAmount) <= 0} onClick={submitCashOperation} className="w-full rounded-xl bg-accent-green py-3 text-sm font-bold text-ink-950 disabled:opacity-50">تأیید</button>
+              <p className="text-center text-[11px] text-slate-500">محیط آزمایشی؛ عملیات فقط موجودی نمایشی حساب را تغییر می‌دهد.</p>
+            </div>
+          </div>
+        )}
+        {tradeOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={() => setTradeOpen(false)}>
+            <div className="glass w-full max-w-md space-y-4 rounded-3xl p-6" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center justify-between">
+                <h3 className="text-lg font-black text-white">ثبت معامله صندوق</h3>
+                <button onClick={() => setTradeOpen(false)} className="text-slate-400 hover:text-white">✕</button>
+              </div>
+              <div className="flex rounded-xl bg-ink-800 p-1">
+                {(["buy", "sell"] as const).map((s) => <button key={s} onClick={() => setSide(s)} className={`flex-1 rounded-lg py-2 text-sm font-bold ${side === s ? (s === "buy" ? "bg-accent-green/20 text-accent-green" : "bg-accent-red/20 text-accent-red") : "text-slate-400"}`}>{s === "buy" ? "خرید" : "فروش"}</button>)}
+              </div>
+              <label className="block text-xs text-slate-400">صندوق
+                <select value={symbol} onChange={(e) => setSymbol(e.target.value)} className="mt-2 w-full rounded-xl bg-ink-800 px-3 py-3 text-sm text-white outline-none ring-1 ring-ink-600">
+                  {etfs.map((e) => <option key={e.symbol} value={e.symbol}>{e.name} · {e.symbol}</option>)}
+                </select>
+              </label>
+              <label className="block text-xs text-slate-400">تعداد واحد
+                <input type="number" min="0.01" step="any" value={units} onChange={(e) => setUnits(e.target.value)} className="mt-2 w-full rounded-xl bg-ink-800 px-3 py-3 text-sm text-white outline-none ring-1 ring-ink-600" />
+              </label>
+              {tradeError && <div className="rounded-xl bg-accent-red/10 p-3 text-sm text-accent-red">{tradeError}</div>}
+              <button disabled={!symbol || Number(units) <= 0 || tradeBusy} onClick={submitTrade} className="w-full rounded-xl bg-accent-green py-3 text-sm font-bold text-ink-950 disabled:opacity-50">{tradeBusy ? "در حال ثبت…" : "تأیید معامله"}</button>
+              <p className="text-center text-[11px] text-slate-500">معاملات در حساب شما ثبت می‌شوند و از موجودی نقد/واحدها کم یا اضافه می‌کنند.</p>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

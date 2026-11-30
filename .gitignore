@@ -2,6 +2,9 @@
 __pycache__/
 *.pyc
 backend/.venv/
+*.db
+*.db-*
+*.tsbuildinfo
 
 # Node
 node_modules/
