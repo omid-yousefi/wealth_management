@@ -1,0 +1,99 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Modam FaNum — Persian font with Persian digits (from /font) */
+@font-face {
+  font-family: "ModamFaNum";
+  src: url("/fonts/ModamFaNum-ExtraLight.ttf") format("truetype");
+  font-weight: 200;
+  font-display: swap;
+}
+@font-face {
+  font-family: "ModamFaNum";
+  src: url("/fonts/ModamFaNum-Light.ttf") format("truetype");
+  font-weight: 300;
+  font-display: swap;
+}
+@font-face {
+  font-family: "ModamFaNum";
+  src: url("/fonts/ModamFaNum-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "ModamFaNum";
+  src: url("/fonts/ModamFaNum-Medium.ttf") format("truetype");
+  font-weight: 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: "ModamFaNum";
+  src: url("/fonts/ModamFaNum-SemiBold.ttf") format("truetype");
+  font-weight: 600;
+  font-display: swap;
+}
+@font-face {
+  font-family: "ModamFaNum";
+  src: url("/fonts/ModamFaNum-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "ModamFaNum";
+  src: url("/fonts/ModamFaNum-ExtraBold.ttf") format("truetype");
+  font-weight: 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: "ModamFaNum";
+  src: url("/fonts/ModamFaNum-Black.ttf") format("truetype");
+  font-weight: 900;
+  font-display: swap;
+}
+
+html {
+  direction: rtl;
+}
+
+body {
+  font-family: "ModamFaNum", Tahoma, sans-serif;
+  background-color: #070b16;
+  color: #e2e8f0;
+  -webkit-font-smoothing: antialiased;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #0a0f1e;
+}
+::-webkit-scrollbar-thumb {
+  background: #26335a;
+  border-radius: 8px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #33467a;
+}
+
+.glass {
+  background: linear-gradient(160deg, rgba(26, 36, 64, 0.55), rgba(13, 20, 38, 0.85));
+  border: 1px solid rgba(99, 102, 241, 0.12);
+  backdrop-filter: blur(8px);
+}
+
+.glow-green {
+  box-shadow: 0 0 24px rgba(16, 185, 129, 0.25);
+}
+
+@keyframes pulse-soft {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+.typing-dot {
+  animation: pulse-soft 1.2s infinite;
+}
+.typing-dot:nth-child(2) { animation-delay: 0.2s; }
+.typing-dot:nth-child(3) { animation-delay: 0.4s; }
